@@ -74,9 +74,9 @@ kbd{font:inherit;font-weight:600;background:var(--bg);border-radius:6px;padding:
 </div>
 <p id="vrNote">Checking for a VR headset…</p>
 <div class="how">
-  <div><h2>In the headset</h2><ul><li>Thumbstick left or right: steer, or pick an outfit on the start screen</li><li>Trigger: start, continue or play again</li><li>Grip: pause, or end the run on the continue screen</li></ul></div>
-  <div><h2>On a computer</h2><ul><li><kbd>←</kbd> <kbd>→</kbd> or <kbd>A</kbd> <kbd>D</kbd>: steer or pick an outfit</li><li><kbd>Space</kbd>: start or continue · <kbd>P</kbd>: pause · <kbd>N</kbd>: end the run</li></ul></div>
-  <div><h2>Continues</h2><ul><li>Two per run. Fall, and you can pick up right where you were with a boosted jump.</li><li>Each city lasts 1000 points of climbing. After Sydney, the climb goes on into outer space.</li></ul></div>
+  <div><h2>In the headset</h2><ul><li>Thumbstick: steer, or pick an outfit on the start and pause screens</li><li><b>A</b> or <b>X</b>: double jump in the air, or wall jump off a wall</li><li><b>B</b> or <b>Y</b>: hold as you land to grind, let go to launch</li><li>Trigger: start, continue, resume · Grip: pause, or end the run</li></ul></div>
+  <div><h2>On a computer</h2><ul><li><kbd>←</kbd> <kbd>→</kbd> or <kbd>A</kbd> <kbd>D</kbd>: steer or pick an outfit</li><li><kbd>↑</kbd> or <kbd>W</kbd>: double or wall jump · hold <kbd>↓</kbd> or <kbd>S</kbd>: grind</li><li><kbd>Space</kbd>: start or continue · <kbd>P</kbd>: pause · <kbd>N</kbd>: end the run</li></ul></div>
+  <div><h2>Skill and continues</h2><ul><li>Two per run. Fall, and you can pick up right where you were with a boosted jump.</li><li>Coins, wall jumps and grind launches fill the momentum meter for bigger bounces. The game speeds up as you climb, up to 1.5× in space.</li></ul></div>
 </div>
 
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
@@ -85,7 +85,7 @@ import * as THREE from 'three';
 
 /* ---------- GAME RULES ---------- */
 const W=400,H=640,G=0.36,JUMP=11.2,SPRING=19,MAXVX=7.6;
-const ACC=0.4,DRAG=0.975,SKID=0.9,MAXBOOST=5.2,COMBO_MAX=6,WALL=0.75;
+const ACC=0.4,DRAG=0.975,SKID=0.9,MAXBOOST=7,COMBO_MAX=8,WALL=0.75,VMAX=MAXVX*1.5,GRIND_T=120;
 const STAGE_LEN=1000,CONTINUES=2,CONT_BOOST=SPRING*1.3;
 // VR layout: S = metres per game pixel, PZ = tower distance in front of you, MIDY = height of its middle
 const S=0.0045,PZ=-1.7,MIDY=1.35,SINK=45;
@@ -93,7 +93,7 @@ const rnd=(a,b)=>a+Math.random()*(b-a);
 const D2R=Math.PI/180;
 
 let best=0;try{best=+localStorage.getItem('skyhopper-vr2-best')||0}catch(e){}
-let state='menu',P,plats=[],coins=[],camY,topY,score,bonus,startY=H-80,combo,lvl=0,banner=null,msg=null,inVR=false,xrAx=0,continues=CONTINUES,boostFx=0,outfit=0,lastNew=false;
+let state='menu',P,plats=[],coins=[],camY,topY,score,bonus,startY=H-80,combo,lvl=0,banner=null,msg=null,inVR=false,xrAx=0,continues=CONTINUES,boostFx=0,outfit=0,lastNew=false,trickQ=false,xrGrind=false,speedMul=1;
 let STAGES; // filled in below, after the 3D helpers
 
 /* ---------- SOUND EFFECTS ---------- */
@@ -156,7 +156,7 @@ const DNB={
 // stage i -> a variation of the same drum and bass groove
 function dnb(i){
   if(i>=STAGES.length-1)return{bpm:172,dr:DNB.half,ghost:null,hat:'--x---x---x---x-',bass:'R---------------',reese:false,prog:DNB.prog[2],key:-3,pad:true,arp:true,stab:false,ride:false,fill:false};
-  return{bpm:172+(i%3)*2,dr:DNB.drums[i%6],ghost:i>=6?DNB.ghost[i%3]:null,hat:DNB.hats[Math.floor(i/2)%4],bass:DNB.bass[(i*3)%5],reese:i%2===1,prog:DNB.prog[i%4],key:DNB.keys[i%7],pad:i>=2,arp:i>=8&&i%3!==1,stab:i%4===3,ride:i>=12&&i%2===0,fill:i%3===2};
+  return{bpm:170+Math.round(i*.8),dr:DNB.drums[i%6],ghost:i>=6?DNB.ghost[i%3]:null,hat:DNB.hats[Math.floor(i/2)%4],bass:DNB.bass[(i*3)%5],reese:i%2===1,prog:DNB.prog[i%4],key:DNB.keys[i%7],pad:i>=2,arp:i>=8&&i%3!==1,stab:i%4===3,ride:i>=12&&i%2===0,fill:i%3===2};
 }
 function mTick(){
   const tr=M.cur;if(!tr||!ac)return;
@@ -547,23 +547,24 @@ function panel(cw,ch,w,h){
   m.renderOrder=10;scene.add(m);return{c,x:c.getContext('2d'),tex,m,key:''};
 }
 const FONT='Fredoka,system-ui,sans-serif';
-const hud=panel(560,340,.9,.55);hud.m.position.set(-1.45,1.9,-1.35);hud.m.rotation.y=.55;
+const hud=panel(560,380,.9,.61);hud.m.position.set(-1.45,1.9,-1.35);hud.m.rotation.y=.55;
 const ban=panel(1024,320,1.45,.45);ban.m.position.set(0,2.35,-1.35);
 const menu=panel(1024,900,1.12,.985);menu.m.position.set(.98,1.45,-1.2);menu.m.rotation.y=-.45;
 function bg(p,a=.62){const x=p.x;x.clearRect(0,0,p.c.width,p.c.height);x.fillStyle=`rgba(15,22,55,${a})`;x.beginPath();x.roundRect(6,6,p.c.width-12,p.c.height-12,40);x.fill()}
 function fitText(x,t,max,size,weight=700){let s=size;x.font=`${weight} ${s}px ${FONT}`;while(x.measureText(t).width>max&&s>20){s-=2;x.font=`${weight} ${s}px ${FONT}`}}
 function drawHud(){
-  const key=[score+bonus,combo,lvl,best,msg&&msg.t,continues].join('|');if(key===hud.key)return;hud.key=key;
+  const key=[score+bonus,combo,lvl,best,msg&&msg.t,continues,speedMul.toFixed(1)].join('|');if(key===hud.key)return;hud.key=key;
   const x=hud.x,st=STAGES[lvl];bg(hud);x.textBaseline='top';x.textAlign='left';
   x.fillStyle='#fff';x.font=`700 88px ${FONT}`;x.fillText(score+bonus,36,22);
-  x.textAlign='right';x.font=`600 26px ${FONT}`;x.fillStyle='rgba(255,255,255,.75)';x.fillText('Best '+best,520,34);
-  x.fillText('Continues',462,76);for(let i=0;i<CONTINUES;i++){x.fillStyle=i<continues?'#ff6f91':'rgba(255,255,255,.25)';x.beginPath();x.arc(482+i*26,90,9,0,7);x.fill()}
-  x.textAlign='left';x.font=`600 30px ${FONT}`;x.fillStyle='rgba(255,255,255,.85)';x.fillText('Momentum',36,128);
-  for(let i=0;i<COMBO_MAX;i++){x.fillStyle=i<combo?'#ffc83a':'rgba(255,255,255,.28)';x.beginPath();x.roundRect(200+i*42,130,32,32,8);x.fill()}
-  x.fillStyle=st.dot;x.beginPath();x.arc(50,206,12,0,7);x.fill();
-  x.fillStyle='#fff';fitText(x,st.name,440,38,600);x.fillText(st.name,74,186);
-  x.fillStyle='rgba(255,255,255,.75)';x.font=`500 26px ${FONT}`;x.fillText(st.space?'Bonus climb':`${st.region} · stage ${lvl+1} of ${LAST}`,74,232);
-  if(msg){x.textAlign='center';x.fillStyle='#ffe36a';x.font=`700 34px ${FONT}`;x.fillText(msg.t,280,282)}
+  x.textAlign='right';x.font=`600 26px ${FONT}`;x.fillStyle='rgba(255,255,255,.75)';x.fillText('Best '+best,520,30);
+  x.fillText('Continues',462,72);for(let i=0;i<CONTINUES;i++){x.fillStyle=i<continues?'#ff6f91':'rgba(255,255,255,.25)';x.beginPath();x.arc(482+i*26,86,9,0,7);x.fill()}
+  x.fillStyle=speedMul>1.05?'#7ff3ff':'rgba(255,255,255,.75)';x.fillText(`Speed ×${speedMul.toFixed(1)}`,520,108);
+  x.textAlign='left';x.font=`600 30px ${FONT}`;x.fillStyle='rgba(255,255,255,.85)';x.fillText('Momentum',36,150);
+  for(let i=0;i<COMBO_MAX;i++){x.fillStyle=i<combo?(i>=6?'#ff8a3d':'#ffc83a'):'rgba(255,255,255,.28)';x.beginPath();x.roundRect(200+i*38,152,30,30,8);x.fill()}
+  x.fillStyle=st.dot;x.beginPath();x.arc(50,230,12,0,7);x.fill();
+  x.fillStyle='#fff';fitText(x,st.name,440,38,600);x.fillText(st.name,74,210);
+  x.fillStyle='rgba(255,255,255,.75)';x.font=`500 26px ${FONT}`;x.fillText(st.space?'Bonus climb':`${st.region} · stage ${lvl+1} of ${LAST}`,74,256);
+  if(msg){x.textAlign='center';x.fillStyle='#ffe36a';x.font=`700 34px ${FONT}`;x.fillText(msg.t,280,314)}
   hud.tex.needsUpdate=true;
 }
 function drawBanner(i){
@@ -586,7 +587,7 @@ function drawMenu(){
   let title,lines=[],big=null,cards=false,prompt;
   if(state==='menu'){title='Sky Hopper';lines=['Bounce through 21 cities, then into space.','Land in the middle of platforms for momentum.'];cards=true}
   else if(state==='over'){title=lastNew?'New best!':'You fell!';big=score+bonus;lines=[`You reached ${STAGES[lvl].name}${STAGES[lvl].space?'':`, stage ${lvl+1} of ${LAST}`}.`];cards=true}
-  else if(state==='pause'){title='Paused';lines=[`Taking a breather in ${STAGES[lvl].name}.`]}
+  else if(state==='pause'){title='Paused';lines=[`Taking a breather in ${STAGES[lvl].name}.`];cards=true}
   else if(state==='cont'){title='Continue?';lines=[`${continues} continue${continues===1?'':'s'} left.`,'Pick up right here with a boosted jump.']}
   x.fillStyle='#fff';x.font=`700 96px ${FONT}`;x.fillText(title,512,100);
   let y=190;if(big!=null){x.fillStyle='#ffc83a';x.font=`700 100px ${FONT}`;x.fillText(big,512,215);y=300}
@@ -599,7 +600,7 @@ function drawMenu(){
   }
   if(state==='menu'||state==='over')prompt=inVR?'Thumbstick: outfit · Trigger: play':'← → outfit · Space or Play';
   else if(state==='cont')prompt=inVR?'Trigger: continue · Grip: end run':'Space: continue · N: end run';
-  else prompt=inVR?'Trigger to resume':'Space or P to resume';
+  else prompt=inVR?'Thumbstick: outfit · Trigger: resume':'← → outfit · Space or P to resume';
   x.fillStyle='#ffc83a';x.beginPath();x.roundRect(162,790,700,84,42);x.fill();
   x.fillStyle='#3a2600';fitText(x,prompt,660,40);x.fillText(prompt,512,833);
   menu.tex.needsUpdate=true;
@@ -617,47 +618,100 @@ function generate(){
   while(topY>camY-420){
     const d=Math.min(score/14000,1),gap=rnd(52,72)+d*58;topY-=gap;
     const p=addPlat(topY,Math.random()<.08+d*.32?'move':'normal');
-    if(!p.spring&&Math.random()<.16){const c={x:p.x+p.w/2,y:p.y-34,t:rnd(0,6)};c.mesh=new THREE.Mesh(COIN,lm('#ffc83a'));c.mesh.scale.setScalar(11*S*1.2);c.mesh.position.set(wx(c.x),gy(c.y),0);world.add(c.mesh);coins.push(c)}
+    if(!p.spring&&Math.random()<.22){const c={x:p.x+p.w/2,y:p.y-34,t:rnd(0,6)};c.mesh=new THREE.Mesh(COIN,lm('#ffc83a'));c.mesh.scale.setScalar(11*S*1.2);c.mesh.position.set(wx(c.x),gy(c.y),0);world.add(c.mesh);coins.push(c)}
     if(gap>70&&Math.random()<.18+d*.3)addPlat(topY+gap/2,'break');
   }
 }
 function reset(){
   for(const p of plats)world.remove(p.mesh);for(const c of coins)world.remove(c.mesh);
   plats=[];coins=[];camY=0;score=0;bonus=0;combo=0;lvl=0;banner=null;msg=null;topY=startY;continues=CONTINUES;boostFx=0;
-  P={x:W/2,y:startY-40,vx:0,vy:-JUMP,w:34,h:32,face:1,sq:0,wall:0};
+  P={x:W/2,y:startY-40,vx:0,vy:-JUMP,w:34,h:32,face:1,sq:0,wall:0,dj:true,wallT:0,wallSide:1,grind:null};
   addPlat(startY,'normal',W/2-40).w=80;plats[0].mesh.scale.x=80/72;
   generate();
 }
 const pulse=(v,ms)=>{if(!inVR)return;try{for(const s of renderer.xr.getSession().inputSources){const h=s.gamepad&&s.gamepad.hapticActuators&&s.gamepad.hapticActuators[0];if(h)h.pulse(v,ms)}}catch(e){}};
-const keys={l:false,r:false};
+const keys={l:false,r:false,g:false};
+// the whole game runs faster the higher you climb: x1.0 in Los Angeles up to x1.5 in space
+const speedNow=()=>1+Math.min(score/(LAST*STAGE_LEN),1)*.5;
+function steer(ax){
+  if(ax){if(P.vx*ax<0)P.vx*=SKID;if(Math.abs(P.vx)<MAXVX||P.vx*ax<0)P.vx+=ax*ACC;P.face=Math.sign(ax)}else P.vx*=DRAG;
+  if(Math.abs(P.vx)>MAXVX)P.vx*=.985; // extra speed from coins and grinds bleeds off slowly
+  P.vx=Math.max(-VMAX,Math.min(VMAX,P.vx));
+}
+// lift from momentum: sideways speed plus the momentum meter
+const lift=()=>Math.min(Math.min(Math.abs(P.vx)/MAXVX,1.5)*1.8+combo*.6,MAXBOOST);
+function addCombo(t){combo=Math.min(combo+1,COMBO_MAX);msg={t:combo>1?`${t} x${combo}`:t,life:55}}
+const SPK=[],spkGeo=new THREE.BoxGeometry(.018,.018,.018),spkMat={};
+function spark(x,y,c,n){for(let i=0;i<n&&SPK.length<100;i++){const m=new THREE.Mesh(spkGeo,spkMat[c]||(spkMat[c]=new THREE.MeshBasicMaterial({color:c})));m.position.set(wx(x),gy(y),.06);world.add(m);SPK.push({m,vx:rnd(-1,1)*.012,vy:rnd(.2,1.2)*.012,vz:rnd(-.5,.5)*.008,life:rnd(18,30)})}}
+function launchGrind(){
+  const g=P.grind;P.grind=null;const ch=Math.min(g.t/90,1);
+  if(g.t>18)addCombo('Grind launch');
+  P.vx=Math.max(-VMAX,Math.min(VMAX,P.vx+P.face*ch*3));P.vy=-Math.min(JUMP+lift()+ch*5,JUMP+MAXBOOST+5);P.dj=true;P.sq=1;
+  beep(300,1300,.25,'triangle',.07);pulse(.5+ch*.4,60);spark(P.x,P.y+P.h/2,'#ffd54a',10);
+}
+function trick(){ // A / X button (or up arrow)
+  if(P.grind){launchGrind();return}
+  const nearL=P.x<=P.w/2,nearR=P.x>=W-P.w/2-8;
+  if(P.wallT>0||nearL||nearR){ // wall jump: kick off the wall, keep or gain speed
+    const side=P.wallT>0?P.wallSide:(nearL?1:-1);
+    P.vx=side*Math.max(5.5,Math.abs(P.vx)*1.15);P.vy=-Math.min(JUMP*1.05+lift()*.7,JUMP+MAXBOOST);P.face=side;P.wallT=0;P.dj=true;
+    addCombo('Wall jump');P.sq=.8;beep(250,1000,.18,'square',.05);pulse(.6,50);spark(side>0?8:W-8,P.y,'#ffffff',8);
+  }else if(P.dj&&P.vy>-JUMP*.85){ // double jump, once per air time
+    P.dj=false;P.vy=-JUMP*.85;msg={t:'Double jump!',life:45};P.sq=.7;beep(520,1040,.12,'triangle',.06);pulse(.4,40);spark(P.x,P.y+P.h/2,'#bfe9ff',8);
+  }
+}
+function coinRush(){ // coins add momentum, lift and speed
+  addCombo('Coin rush');bonus+=25;
+  if(!P.grind)P.vy=Math.max(Math.min(P.vy,0)-3.5,-(JUMP+MAXBOOST+4));
+  P.vx=Math.max(-VMAX,Math.min(VMAX,P.vx+P.face*1.6));
+  beep(880,1760,.15,'sine',.07);pulse(.3,30);
+}
 function step(){
   if(state!=='play')return;
   let ax=(keys.r?1:0)-(keys.l?1:0);if(!ax&&xrAx)ax=Math.max(-1,Math.min(1,xrAx*1.25));
-  if(ax){if(P.vx*ax<0)P.vx*=SKID;P.vx+=ax*ACC;P.face=Math.sign(ax)}else P.vx*=DRAG;
-  P.vx=Math.max(-MAXVX,Math.min(MAXVX,P.vx));P.x+=P.vx;
-  const half=P.w/2-4;
-  if(P.x<half){P.x=half;if(P.vx<-1.2)wallHit();else P.vx=0}
-  if(P.x>W-half){P.x=W-half;if(P.vx>1.2)wallHit();else P.vx=0}
-  const prevB=P.y+P.h/2;P.vy+=G;P.y+=P.vy;const bot=P.y+P.h/2;
+  const grindHeld=keys.g||xrGrind;
+  if(trickQ){trickQ=false;trick()}
+  if(P.wallT>0)P.wallT--;
   P.sq*=.85;P.wall*=.8;if(boostFx>0)boostFx--;
-  for(const p of plats){
-    if(p.type==='move'){p.x+=p.vx;if(p.x<0||p.x+p.w>W)p.vx*=-1}
-    if(p.dead){p.vy+=.4;p.y+=p.vy;continue}
-    if(P.vy>0&&prevB<=p.y+2&&bot>=p.y&&P.x+P.w*.38>p.x&&P.x-P.w*.38<p.x+p.w){
-      if(p.type==='break'){p.dead=true;p.vy=1;combo=0;beep(220,90,.18,'sawtooth',.05);continue}
-      const impact=P.vy;P.y=p.y-P.h/2;
-      const off=Math.min(1,Math.abs(P.x-(p.x+p.w/2))/(p.w/2));
-      if(off<.3){combo=Math.min(combo+1,COMBO_MAX);msg={t:combo>1?'Perfect x'+combo:'Perfect!',life:50}}
-      else if(off>.65){if(combo>1)msg={t:'Combo lost',life:50};combo=0}
-      const boost=Math.min(Math.min(Math.abs(P.vx)/MAXVX,1)*1.8+combo*.6,MAXBOOST);
-      if(p.type==='move')P.vx+=p.vx*.6;
-      const onSpring=p.spring&&P.x>p.x+p.spring.o-6&&P.x<p.x+p.spring.o+24;
-      if(onSpring){P.vy=-(SPRING+boost*.5);p.spring.hit=8;beep(300,1200,.3,'triangle',.08);pulse(.8,80)}
-      else{P.vy=-(JUMP+boost);beep(380+boost*60,760+boost*120,.12);pulse(.25+boost*.06,30)}
-      P.sq=Math.min(1.4,.6+impact/14);
+  for(const p of plats){if(p.type==='move'){p.x+=p.vx;if(p.x<0||p.x+p.w>W)p.vx*=-1}if(p.dead){p.vy+=.4;p.y+=p.vy}}
+  if(P.grind){ // B / Y held: slide along the platform, building speed and charge
+    const g=P.grind,p=g.p;
+    if(p.dead||!plats.includes(p))P.grind=null;
+    else{
+      g.t++;steer(ax);P.vx=Math.max(-VMAX,Math.min(VMAX,P.vx+P.face*.1));
+      if(p.type==='move')P.x+=p.vx;
+      P.x+=P.vx;P.y=p.y-P.h/2;P.vy=0;
+      const half=P.w/2-4;if(P.x<half){P.x=half;P.vx=Math.abs(P.vx)*WALL;P.face=1}if(P.x>W-half){P.x=W-half;P.vx=-Math.abs(P.vx)*WALL;P.face=-1}
+      if(g.t%3===0)spark(P.x,p.y,'#ffb347',2);if(g.t%7===0)beep(1200+Math.abs(P.vx)*60,900,.05,'sawtooth',.012);if(g.t%10===0)pulse(.15,20);
+      if(!grindHeld||P.x<p.x-4||P.x>p.x+p.w+4||g.t>=GRIND_T)launchGrind();
     }
   }
-  for(const c of coins)if(!c.got&&Math.hypot(c.x-P.x,c.y-P.y)<26){c.got=true;bonus+=25;beep(880,1760,.15,'sine',.07);world.remove(c.mesh)}
+  if(!P.grind){
+    steer(ax);P.x+=P.vx;
+    const half=P.w/2-4;
+    if(P.x<half){P.x=half;if(P.vx<-1.2)wallHit(1);else{P.vx=0;P.wallT=8;P.wallSide=1}}
+    if(P.x>W-half){P.x=W-half;if(P.vx>1.2)wallHit(-1);else{P.vx=0;P.wallT=8;P.wallSide=-1}}
+    const prevB=P.y+P.h/2;P.vy+=G;P.y+=P.vy;const bot=P.y+P.h/2;
+    for(const p of plats){
+      if(p.dead)continue;
+      if(P.vy>0&&prevB<=p.y+2&&bot>=p.y&&P.x+P.w*.38>p.x&&P.x-P.w*.38<p.x+p.w){
+        if(p.type==='break'){p.dead=true;p.vy=1;combo=0;beep(220,90,.18,'sawtooth',.05);continue}
+        const impact=P.vy;P.y=p.y-P.h/2;P.dj=true;
+        const off=Math.min(1,Math.abs(P.x-(p.x+p.w/2))/(p.w/2));
+        if(off<.3)addCombo('Perfect');
+        else if(off>.65){if(combo>1)msg={t:'Combo lost',life:50};combo=0}
+        if(p.type==='move')P.vx+=p.vx*.6;
+        const onSpring=p.spring&&P.x>p.x+p.spring.o-6&&P.x<p.x+p.spring.o+24;
+        if(onSpring){P.vy=-(SPRING+lift()*.5);p.spring.hit=8;beep(300,1200,.3,'triangle',.08);pulse(.8,80)}
+        else if(grindHeld&&p.type!=='break'){P.grind={p,t:0};P.vy=0;msg={t:'Grinding…',life:40};beep(500,300,.12,'sawtooth',.03);spark(P.x,p.y,'#ffb347',6)}
+        else{const b=lift();P.vy=-(JUMP+b);beep(380+b*60,760+b*120,.12);pulse(.25+b*.06,30)}
+        P.sq=Math.min(1.4,.6+impact/14);
+        break;
+      }
+    }
+  }
+  for(const c of coins)if(!c.got&&Math.hypot(c.x-P.x,c.y-P.y)<26){c.got=true;world.remove(c.mesh);coinRush()}
+  for(let i=SPK.length-1;i>=0;i--){const q=SPK[i];q.m.position.x+=q.vx;q.m.position.y+=q.vy;q.m.position.z+=q.vz;q.vy-=.0006;q.life--;q.m.scale.setScalar(Math.max(.01,q.life/30));if(q.life<=0){world.remove(q.m);SPK.splice(i,1)}}
   if(P.y<camY+H*.42)camY=P.y-H*.42;
   score=Math.max(score,Math.floor((startY-P.y)/6));
   const nl=stageAt(score);
@@ -669,7 +723,7 @@ function step(){
   coins=coins.filter(c=>{const k=!c.got&&c.y<camY+H+40;if(!k)world.remove(c.mesh);return k});
   if(P.y-P.h>camY+H)fell();
 }
-function wallHit(){P.vx=-P.vx*WALL;P.face=P.vx>0?1:-1;P.wall=1;beep(160+Math.abs(P.vx)*30,90,.09,'square',.05);pulse(.4,40)}
+function wallHit(side){P.vx=-P.vx*WALL;P.face=side;P.wall=1;P.wallT=14;P.wallSide=side;beep(160+Math.abs(P.vx)*30,90,.09,'square',.05);pulse(.4,40)}
 function idle(){if(state==='menu'){P.vy+=G;P.y+=P.vy;if(P.y+P.h/2>=startY){P.y=startY-P.h/2;P.vy=-JUMP*.75;P.sq=1}P.sq*=.85}}
 
 /* ---------- SYNC 3D WITH THE GAME ---------- */
@@ -688,6 +742,7 @@ function sync(t){
   SK.g.rotation.y=P.face*.55;
   SK.armL.rotation.z=(up?-2.4:-1.2)+wave;SK.armR.rotation.z=(up?2.4:1.2)-wave;
   SK.legL.rotation.z=up?-.25:.12;SK.legR.rotation.z=up?.25:-.12;
+  if(P.grind){SK.g.scale.y*=.82;SK.armL.rotation.z=-1.7;SK.armR.rotation.z=1.7;SK.legL.rotation.z=-.45;SK.legR.rotation.z=.45}
   if(SK.ball)SK.ball.rotation.x=t/200;
   SK.aura.material.opacity=boostFx>0?.18+Math.sin(t/60)*.08:0;
   GLOW.color.set(combo>2||boostFx>0?'#ffb347':'#7ff3ff');
@@ -713,7 +768,7 @@ function sync(t){
 
 /* ---------- FLOW ---------- */
 const endBtn=document.getElementById('endRun'),playBtn=document.getElementById('play');
-function ui(){endBtn.hidden=state!=='cont';playBtn.textContent=state==='cont'?'Continue':state==='pause'?'Resume':state==='over'?'Play again':'Play';document.querySelectorAll('.fit').forEach(b=>{b.setAttribute('aria-pressed',+b.dataset.fit===outfit);b.disabled=state==='play'||state==='cont'||state==='pause'})}
+function ui(){endBtn.hidden=state!=='cont';playBtn.textContent=state==='cont'?'Continue':state==='pause'?'Resume':state==='over'?'Play again':'Play';document.querySelectorAll('.fit').forEach(b=>{b.setAttribute('aria-pressed',+b.dataset.fit===outfit);b.disabled=state==='play'||state==='cont'})}
 function showMenu(){drawMenu();ui()}
 function start(){getAC();reset();state='play';keys.l=keys.r=false;banner={life:190};drawBanner(0);beep(500,900,.12);mPlay(0);ui()}
 function fell(){
@@ -721,7 +776,7 @@ function fell(){
   else gameOver();
 }
 function doContinue(){
-  continues--;state='play';hud.key='';
+  continues--;state='play';hud.key='';P.grind=null;P.dj=true;
   P.y=camY+H*.72;P.x=Math.max(30,Math.min(W-30,P.x));P.vx=0;P.vy=-CONT_BOOST;combo=0;boostFx=90;
   msg={t:'Boost!',life:70};beep(200,1400,.5,'triangle',.08);pulse(1,150);mPlay(lvl);ui();
 }
@@ -735,19 +790,21 @@ function pause(){
   else if(state==='pause'){state='play';mPlay(lvl);ui()}
 }
 function primary(){getAC();if(state==='pause')pause();else if(state==='cont')doContinue();else if(state!=='play')start()}
-function pickOutfit(k){if(state==='play'||state==='cont'||state==='pause')return;outfit=(k+3)%3;applyOutfit(outfit);beep(600,700,.06,'triangle',.04);showMenu()}
+function pickOutfit(k){if(state==='play'||state==='cont')return;outfit=(k+3)%3;applyOutfit(outfit);beep(600,700,.06,'triangle',.04);showMenu()}
 
 /* ---------- INPUT ---------- */
 addEventListener('keydown',e=>{
   const k=e.key.toLowerCase();
-  if(k==='arrowleft'||k==='a'){if(state==='menu'||state==='over'){if(!e.repeat)pickOutfit(outfit-1)}else keys.l=true;e.preventDefault()}
-  else if(k==='arrowright'||k==='d'){if(state==='menu'||state==='over'){if(!e.repeat)pickOutfit(outfit+1)}else keys.r=true;e.preventDefault()}
+  if(k==='arrowleft'||k==='a'){if(state==='menu'||state==='over'||state==='pause'){if(!e.repeat)pickOutfit(outfit-1)}else keys.l=true;e.preventDefault()}
+  else if(k==='arrowright'||k==='d'){if(state==='menu'||state==='over'||state==='pause'){if(!e.repeat)pickOutfit(outfit+1)}else keys.r=true;e.preventDefault()}
+  else if(k==='arrowup'||k==='w'||k==='j'){if(!e.repeat&&state==='play')trickQ=true;e.preventDefault()}
+  else if(k==='arrowdown'||k==='s'||k==='k'){keys.g=true;e.preventDefault()}
   else if(k==='p'||k==='escape'){if(state==='play'||state==='pause')pause();else if(state==='cont'&&k==='escape')gameOver()}
   else if(k==='n'){if(state==='cont')gameOver()}
   else if(k===' '&&e.target.tagName!=='BUTTON'){e.preventDefault();primary()}
 });
-addEventListener('keyup',e=>{const k=e.key.toLowerCase();if(k==='arrowleft'||k==='a')keys.l=false;if(k==='arrowright'||k==='d')keys.r=false});
-addEventListener('blur',()=>{keys.l=keys.r=false;if(state==='play'&&!inVR)pause()});
+addEventListener('keyup',e=>{const k=e.key.toLowerCase();if(k==='arrowleft'||k==='a')keys.l=false;if(k==='arrowright'||k==='d')keys.r=false;if(k==='arrowdown'||k==='s'||k==='k')keys.g=false});
+addEventListener('blur',()=>{keys.l=keys.r=keys.g=false;if(state==='play'&&!inVR)pause()});
 const ptr=new Map();
 const syncPtr=()=>{let l=false,r=false;for(const s of ptr.values()){if(s==='l')l=true;else r=true}keys.l=l;keys.r=r};
 stage.addEventListener('pointerdown',e=>{if(state!=='play'){primary();return}const b=stage.getBoundingClientRect();ptr.set(e.pointerId,e.clientX-b.left<b.width/2?'l':'r');syncPtr()});
@@ -762,12 +819,18 @@ for(let i=0;i<2;i++){
   c.add(new THREE.Mesh(new THREE.SphereGeometry(.018,12,8),new THREE.MeshBasicMaterial({color:0xffffff})));
   scene.add(c);
 }
-let stickHeld=false;
+let stickHeld=false;const btnPrev={};
 function readSticks(){
-  xrAx=0;if(!renderer.xr.isPresenting)return;
+  xrAx=0;xrGrind=false;if(!renderer.xr.isPresenting)return;
   const s=renderer.xr.getSession();if(!s)return;
-  for(const src of s.inputSources){const gp=src.gamepad;if(!gp||!gp.axes.length)continue;const v=gp.axes.length>=4?gp.axes[2]:gp.axes[0];if(Math.abs(v)>Math.abs(xrAx))xrAx=v}
-  if(state==='menu'||state==='over'){if(!stickHeld&&Math.abs(xrAx)>.6){stickHeld=true;pickOutfit(outfit+Math.sign(xrAx))}else if(Math.abs(xrAx)<.3)stickHeld=false}
+  for(const src of s.inputSources){
+    const gp=src.gamepad;if(!gp)continue;
+    if(gp.axes.length){const v=gp.axes.length>=4?gp.axes[2]:gp.axes[0];if(Math.abs(v)>Math.abs(xrAx))xrAx=v}
+    // Quest: buttons[4] = A (right) / X (left): double or wall jump; buttons[5] = B / Y: hold to grind
+    const bt=gp.buttons,a=!!(bt[4]&&bt[4].pressed),b=!!(bt[5]&&bt[5].pressed),h=src.handedness||'none';
+    if(a&&!btnPrev[h]&&state==='play')trickQ=true;btnPrev[h]=a;if(b)xrGrind=true;
+  }
+  if(state==='menu'||state==='over'||state==='pause'){if(!stickHeld&&Math.abs(xrAx)>.6){stickHeld=true;pickOutfit(outfit+Math.sign(xrAx))}else if(Math.abs(xrAx)<.3)stickHeld=false}
   if(Math.abs(xrAx)<.2)xrAx=0;
 }
 
@@ -796,7 +859,7 @@ sd.addEventListener('click',()=>{muted=!muted;sd.setAttribute('aria-pressed',!mu
 reset();showMenu();
 let accT=0,last=performance.now();
 renderer.setAnimationLoop(()=>{
-  const now=performance.now();accT+=Math.min(now-last,100);last=now;
+  const now=performance.now();if(state==='play')speedMul=speedNow();accT+=Math.min(now-last,100)*(state==='play'?speedMul:1);last=now;
   readSticks();
   while(accT>=1000/60){step();idle();accT-=1000/60}
   sync(now);renderer.render(scene,camera);
