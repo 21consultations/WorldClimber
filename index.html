@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sky Hopper VR</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: playful, toy-like, same family as the 2D Sky Hopper
+   IDEA: a tabletop tower floating in front of you; the skeleton climbs it while you stand still
+   PICTURE: the 3D stage itself, sky shifting country by country
+   COLOUR and TYPE: sky blue page, sunny accent; Fredoka throughout
+   LAYOUT: modest title, wide stage, controls row, headset steps beneath */
+:root{color-scheme:light dark;--bg:light-dark(#bfe3ff,#0c1533);--ink:light-dark(#11284a,#e8f0ff);--case:light-dark(#ffffff,#18224a);--soft:light-dark(#4a6488,#a8b8dc);--acc:#ffc83a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Fredoka,system-ui,sans-serif;overflow-x:clip;display:flex;flex-direction:column;align-items:center;padding:16px 12px 32px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{width:100%;max-width:900px;display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+h1{margin:0;font-size:32px;line-height:1.05}
+header p{margin:0;color:var(--soft);font-size:15px}
+.case{width:100%;max-width:900px;background:var(--case);padding:10px;border-radius:26px;box-shadow:0 18px 40px rgba(10,30,70,.25)}
+#stage{position:relative;width:100%;aspect-ratio:16/10;max-height:calc(100vh - 220px);min-height:320px;border-radius:18px;overflow:hidden;background:#6ab4e8;touch-action:none}
+#stage canvas{position:absolute;inset:0;width:100%!important;height:100%!important;display:block}
+#nogl{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;color:#fff;background:#11284a}
+#nogl[hidden]{display:none}
+</style>
+<header><h1>Sky Hopper VR</h1><p>Basic headset version · Meta Quest 3S</p></header>
+<div class="case"><div id="stage"><div id="nogl" hidden>This device couldn't start 3D graphics (WebGL), so the game can't run here.</div></div></div>
+
+<style>
+.bar{width:100%;max-width:900px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px}
+.btn,.mini{font:inherit;font-weight:700;border:0;cursor:pointer;min-height:44px;border-radius:999px}
+.btn{font-size:18px;padding:10px 26px;background:var(--acc);color:#3a2600;box-shadow:0 4px 0 #c98f00}
+.btn:active{transform:translateY(3px);box-shadow:0 1px 0 #c98f00}
+.btn.vr{background:#7b5cff;color:#fff;box-shadow:0 4px 0 #4b33b8}
+.btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
+.mini{font-size:15px;padding:0 16px;border-radius:14px;background:var(--case);color:var(--ink);box-shadow:0 4px 0 rgba(0,0,0,.15)}
+.mini[aria-pressed=false]{opacity:.6}
+.btn:focus-visible,.mini:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.spacer{flex:1}
+#vrNote{width:100%;max-width:900px;margin:10px 0 0;font-size:15px;color:var(--soft)}
+#vrNote b{color:var(--ink)}
+.how{width:100%;max-width:900px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:10px;margin-top:16px}
+.how div{background:var(--case);border-radius:16px;padding:12px 16px;font-size:15px;color:var(--soft)}
+.how h2{margin:0 0 6px;font-size:18px;color:var(--ink)}
+.how ul{margin:0;padding-left:18px}
+kbd{font:inherit;font-weight:600;background:var(--bg);border-radius:6px;padding:0 6px;color:var(--ink)}
+</style>
+<div class="bar">
+  <button class="btn" id="play">Play</button>
+  <button class="btn vr" id="enterVR" disabled>Enter VR</button>
+  <span class="spacer"></span>
+  <button class="mini" id="music" aria-pressed="true">Music</button>
+  <button class="mini" id="sound" aria-pressed="true">Sound</button>
+</div>
+<p id="vrNote">Checking for a VR headset…</p>
+<div class="how">
+  <div><h2>In the headset</h2><ul><li>Thumbstick left or right to steer</li><li>Trigger to start or play again</li><li>Grip button to pause</li><li>Stand or sit still: the tower moves, you don't</li></ul></div>
+  <div><h2>On a computer</h2><ul><li><kbd>←</kbd> <kbd>→</kbd> or <kbd>A</kbd> <kbd>D</kbd> to steer</li><li><kbd>Space</kbd> to start, <kbd>P</kbd> to pause</li><li>Same seven countries, physics and music as the 2D game</li></ul></div>
+</div>
+
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+
+/* ---------- GAME RULES (same as the 2D version) ---------- */
+const W=400,H=640,G=0.36,JUMP=11.2,SPRING=19,MAXVX=7.6;
+const ACC=0.4,DRAG=0.975,SKID=0.9,MAXBOOST=5.2,COMBO_MAX=6,WALL=0.75;
+// VR layout: S = metres per game pixel, PZ = how far in front of you the tower stands, MIDY = height of its middle
+const S=0.0045,PZ=-1.7,MIDY=1.35;
+const rnd=(a,b)=>a+Math.random()*(b-a);
+const LEVELS=[
+ {name:'Texas, USA',at:0,sky:['#6ab4e8','#ffd9a0'],plat:['#e2a55c','#a0532c'],floor:'#d9a066',music:'texas',dot:'#bf0a30',flag:[['#002868',1],['#ffffff',1],['#bf0a30',1]]},
+ {name:'Brazil',at:500,sky:['#2aa3e6','#c4f1ff'],plat:['#4cc95a','#7a4a2a'],floor:'#f3d9a4',music:'brazil',dot:'#009c3b',flag:[['#009c3b',1],['#ffdf00',1],['#002776',1]]},
+ {name:'Thailand',at:1000,sky:['#d9678a','#ffd2a1'],plat:['#e8b923','#9b2d30'],floor:'#9b2d30',music:'thai',dot:'#a51931',flag:[['#a51931',1],['#f4f5f8',1],['#2d2a4a',2],['#f4f5f8',1],['#a51931',1]]},
+ {name:'Colombia',at:1500,sky:['#33b8c9','#e9f8d6'],plat:['#6fbf3a','#5a3a22'],floor:'#5fae74',music:'colombia',dot:'#fcd116',flag:[['#fcd116',2],['#003893',1],['#ce1126',1]]},
+ {name:'Russia',at:2000,sky:['#7f9cc2','#eef3f9'],plat:['#ffffff','#6b4f3a'],floor:'#eef3f9',music:'russia',dot:'#0039a6',flag:[['#ffffff',1],['#0039a6',1],['#d52b1e',1]]},
+ {name:'Ghana',at:2500,sky:['#d9472f','#ffc56b'],plat:['#f2b705','#7b3f1d'],floor:'#c27a35',music:'ghana',dot:'#006b3f',flag:[['#ce1126',1],['#fcd116',1],['#006b3f',1]]},
+ {name:'Outer space',at:3000,sky:['#05040f','#1a1745'],plat:['#8fdcff','#3f4a63'],floor:'#2a3045',music:'space',dot:'#7ff3ff',flag:[['#0b0d2a',1],['#7ff3ff',1],['#0b0d2a',1]]},
+];
+const levelAt=h=>{let i=0;LEVELS.forEach((L,k)=>{if(h>=L.at)i=k});return i};
+
+let best=0;try{best=+localStorage.getItem('skyhopper-vr-best')||0}catch(e){}
+let state='menu',P,plats=[],coins=[],camY,topY,score,bonus,startY=H-80,combo,lvl=0,banner=null,msg=null,inVR=false,xrAx=0;
+
+/* ---------- SOUND & MUSIC (same engine as the 2D game) ---------- */
+let ac=null,muted=false,musicOn=true;
+const getAC=()=>{ac=ac||new (window.AudioContext||window.webkitAudioContext)();if(ac.state==='suspended')ac.resume();return ac};
+const beep=(f1,f2,dur,type='square',vol=.06,dl=0)=>{if(muted)return;try{getAC();const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime+dl;o.type=type;o.frequency.setValueAtTime(f1,t);o.frequency.exponentialRampToValueAtTime(f2,t+dur);g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.0001,t+dur);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+dur)}catch(e){}};
+const jingle=()=>[523,659,784,1047].forEach((f,i)=>beep(f,f*1.01,.2,'triangle',.06,i*.09));
+const M={bus:null,gain:null,noise:null,track:null,want:null,step:0,next:0,timer:null,sw:null,arp:0};
+const mtof=m=>440*Math.pow(2,(m-69)/12);
+function mInit(){
+  if(M.bus)return;const a=ac;
+  M.gain=a.createGain();M.gain.gain.value=0;M.bus=a.createGain();
+  const dl=a.createDelay(1),fb=a.createGain(),wet=a.createGain();dl.delayTime.value=.27;fb.gain.value=.25;wet.gain.value=.2;
+  M.bus.connect(M.gain);M.bus.connect(dl);dl.connect(fb);fb.connect(dl);dl.connect(wet);wet.connect(M.gain);M.gain.connect(a.destination);
+  const len=a.sampleRate*.6,buf=a.createBuffer(1,len,a.sampleRate),d=buf.getChannelData(0);for(let i=0;i<len;i++)d[i]=Math.random()*2-1;M.noise=buf;
+}
+function tone(t,f,dur,o={}){
+  const{type='triangle',vol=.1,att=.004,bend=0,vib=0,lp=0,glide=0}=o,a=ac;
+  const os=a.createOscillator(),g=a.createGain();os.type=type;
+  os.frequency.setValueAtTime(f*(1+bend),t);
+  if(bend)os.frequency.exponentialRampToValueAtTime(f,t+.07);
+  if(glide)os.frequency.exponentialRampToValueAtTime(glide,t+dur*.9);
+  let src=os;
+  if(lp){const fl=a.createBiquadFilter();fl.type='lowpass';fl.frequency.value=lp;os.connect(fl);src=fl}
+  if(vib){const l=a.createOscillator(),lg=a.createGain();l.frequency.value=5.5;lg.gain.value=f*vib;l.connect(lg);lg.connect(os.frequency);l.start(t);l.stop(t+dur+.05)}
+  g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(vol,t+att);g.gain.exponentialRampToValueAtTime(.0001,t+Math.max(dur,att+.02));
+  src.connect(g);g.connect(M.bus);os.start(t);os.stop(t+dur+.06);
+}
+function noise(t,dur,{vol=.05,f=6000,q=1,type='highpass'}={}){
+  const s=ac.createBufferSource(),fl=ac.createBiquadFilter(),g=ac.createGain();s.buffer=M.noise;fl.type=type;fl.frequency.value=f;fl.Q.value=q;
+  g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.0001,t+dur);s.connect(fl);fl.connect(g);g.connect(M.bus);s.start(t,Math.random()*.4);s.stop(t+dur+.02);
+}
+const INST={
+  bass:(t,f,d)=>{tone(t,f,d,{type:'triangle',vol:.2,lp:700});tone(t,f,d,{type:'sine',vol:.12})},
+  sub:(t,f,d)=>tone(t,f,d,{type:'sine',vol:.18,att:.15}),
+  pluck:(t,f)=>tone(t,f,.25,{type:'triangle',vol:.05,lp:3000}),
+  twang:(t,f,d)=>{tone(t,f,d*1.5,{type:'sawtooth',vol:.05,lp:2400,bend:.04});tone(t,f,d*1.5,{type:'triangle',vol:.06})},
+  flute:(t,f,d)=>{tone(t,f,d*1.6,{type:'sine',vol:.11,att:.03,vib:.01});tone(t,f*2,d,{type:'sine',vol:.015,att:.03})},
+  cavaco:(t,f)=>tone(t,f,.18,{type:'square',vol:.022,lp:3500}),
+  gong:(t,f)=>{tone(t,f,1.2,{type:'sine',vol:.13});tone(t,f*2.4,.6,{type:'sine',vol:.03})},
+  ranat:(t,f)=>{tone(t,f,.45,{type:'sine',vol:.1});tone(t,f*4,.12,{type:'sine',vol:.025});tone(t+.06,f*2,.3,{type:'sine',vol:.04})},
+  accordion:(t,f,d)=>{tone(t,f,d*1.3,{type:'square',vol:.028,att:.02,vib:.006,lp:2600});tone(t,f*1.006,d*1.3,{type:'sawtooth',vol:.022,att:.02,lp:2000})},
+  trem:(t,f,d)=>{for(let i=0;i<4;i++){tone(t+i*d/4,f,d/3,{type:'triangle',vol:.065,lp:3200});tone(t+i*d/4,f*2,d/4,{type:'sine',vol:.015})}},
+  strum:(t,f)=>tone(t,f,.22,{type:'triangle',vol:.04,lp:2800}),
+  guitar:(t,f)=>{tone(t,f,.35,{type:'square',vol:.026,lp:2200});tone(t,f,.35,{type:'triangle',vol:.055})},
+  glass:(t,f)=>{tone(t,f,.9,{type:'sine',vol:.045});tone(t,f*2,.4,{type:'sine',vol:.012})},
+  pad:(t,f,d)=>{for(const det of[-.004,.004])tone(t,f*(1+det),d,{type:'sawtooth',vol:.018,att:d*.35,lp:900})},
+};
+const DR={
+  kick:t=>tone(t,120,.25,{type:'sine',vol:.3,glide:45}),
+  snare:t=>{noise(t,.12,{vol:.07,f:1800});tone(t,190,.08,{type:'triangle',vol:.05,glide:150})},
+  shaker:t=>noise(t,.05,{vol:.035,f:5000,type:'bandpass'}),
+  ganza:t=>noise(t,.04,{vol:.022,f:6500,type:'bandpass'}),
+  surdo:t=>tone(t,75,.4,{type:'sine',vol:.28,glide:55}),
+  tamborim:t=>tone(t,560,.06,{type:'triangle',vol:.08,glide:500}),
+  ching:t=>{tone(t,2100,.6,{type:'sine',vol:.045});tone(t,3170,.5,{type:'sine',vol:.025})},
+  chap:t=>{tone(t,2100,.06,{type:'sine',vol:.045});noise(t,.04,{vol:.03,f:6000})},
+  thon:t=>tone(t,160,.18,{type:'sine',vol:.16,glide:110}),
+  tambora:t=>tone(t,90,.3,{type:'sine',vol:.26,glide:60}),
+  guach:t=>noise(t,.07,{vol:.05,f:4000,type:'bandpass',q:2}),
+  llamador:t=>tone(t,220,.12,{type:'sine',vol:.14,glide:170}),
+  tamb:t=>noise(t,.08,{vol:.04,f:7000}),
+  bell:t=>{tone(t,560,.12,{type:'square',vol:.03,lp:2500});tone(t,840,.1,{type:'square',vol:.018,lp:3000})},
+  djembe:t=>{tone(t,300,.1,{type:'triangle',vol:.08,glide:220});noise(t,.03,{vol:.02,f:3000})},
+};
+const TRACKS={
+  texas:{bpm:116,beat:4,spb:16,swing:.14,chords:[[43,'M'],[48,'M'],[50,'M'],[43,'M']],bass:{p:'R---F---R---F---',i:'bass'},comp:{p:'----x-------x---',i:'pluck',oct:24},drums:{kick:'x-------x-------',snare:'----x-------x---',shaker:'x-x-x-x-x-x-x-x-'},mel:{i:'twang',n:'67 . 71 74 . 71 69 67  72 . 71 69 67 . 64 67  69 . 71 72 74 . 72 71  67 . 62 64 67 . . .'}},
+  brazil:{bpm:100,beat:4,spb:16,chords:[[48,'M'],[45,'M'],[50,'m'],[43,'M']],bass:{p:'R-----F-R-----F-',i:'bass'},comp:{p:'x--x--x---x--x--',i:'cavaco',oct:24},drums:{surdo:'x-------x-------',tamborim:'x-xx-x-x-xx-x-x-',ganza:'xxxxxxxxxxxxxxxx'},mel:{i:'flute',n:'76 . 74 76 . 79 . 76  73 . 76 . 81 79 76 73  74 . 77 81 . 77 74 .  71 74 . 79 77 74 71 .'}},
+  thai:{bpm:92,beat:4,spb:16,chords:[[48,'M'],[48,'M'],[43,'M'],[45,'m']],bass:{p:'R-------F-------',i:'gong'},drums:{ching:'----x-----------',chap:'------------x---',thon:'x------x--x-----'},mel:{i:'ranat',n:'72 74 76 79 76 74 72 69  67 69 72 74 76 . 74 72  79 81 79 76 74 76 79 81  84 81 79 76 74 72 74 72'}},
+  colombia:{bpm:94,beat:4,spb:16,chords:[[45,'m'],[40,'M'],[45,'m'],[40,'M']],bass:{p:'R-----F-R---F---',i:'bass'},comp:{p:'--x---x---x---x-',i:'pluck',oct:24},drums:{tambora:'x-------x-------',guach:'x-xxx-xxx-xxx-xx',llamador:'--x---x---x---x-'},mel:{i:'accordion',n:'76 . 76 74 72 . 71 72  71 . 68 71 76 . 74 71  72 74 76 . 77 76 74 72  71 . 74 . 71 68 64 .'}},
+  russia:{bpm:128,beat:4,spb:16,chords:[[50,'m'],[43,'m'],[45,'M'],[50,'m']],bass:{p:'R---F---R---F---',i:'bass'},comp:{p:'--x---x---x---x-',i:'strum',oct:12},drums:{kick:'x-------x-------',tamb:'----x-------x---'},mel:{i:'trem',n:'74 . 74 76 77 . 76 74  70 . 74 . 79 77 76 74  73 76 81 . 79 77 76 73  74 . 69 . 74 . . .'}},
+  ghana:{bpm:100,beat:3,spb:12,chords:[[48,'M'],[53,'M'],[48,'M'],[43,'M']],bass:{p:'R-----F--R--',i:'bass'},comp:{p:'--x--x--x--x',i:'pluck',oct:24},drums:{bell:'x-x-xx-x-x-x',kick:'x-----x-----',djembe:'---x--x-x--x',shaker:'xxxxxxxxxxxx'},mel:{i:'guitar',n:'72 76 79 76 81 79  77 81 84 81 77 76  76 79 84 79 76 72  74 79 83 79 77 74'}},
+  space:{bpm:72,beat:4,spb:16,chords:[[45,'m'],[41,'M'],[48,'M'],[43,'M']],bass:{p:'R---------------',i:'sub'},pad:{oct:24},arp:{p:'x-x-x-x-x-x-x-x-',i:'glass',oct:36},drums:{}},
+};
+for(const k in TRACKS){const m=TRACKS[k].mel;if(m)m.tok=m.n.trim().split(/\s+/)}
+function chordNote(ch,c){const th=ch[1]==='M'?4:3;return ch[0]+({R:0,T:th,F:7,O:12}[c]||0)}
+function mTick(){
+  const tr=TRACKS[M.track];if(!tr||!ac)return;
+  const sd=60/tr.bpm/tr.beat,total=tr.chords.length*tr.spb;
+  if(M.next<ac.currentTime-.2)M.next=ac.currentTime+.05;
+  while(M.next<ac.currentTime+.15){
+    const s=M.step%total,bar=Math.floor(s/tr.spb),k=s%tr.spb,ch=tr.chords[bar],th=ch[1]==='M'?4:3;
+    const t=M.next+(tr.swing&&k%2?sd*tr.swing:0);
+    const b=tr.bass.p[k];if(b&&b!=='-')INST[tr.bass.i](t,mtof(chordNote(ch,b)),sd*3);
+    if(tr.comp&&tr.comp.p[k]==='x')[0,th,7].forEach((iv,j)=>INST[tr.comp.i](t+j*.012,mtof(ch[0]+tr.comp.oct+iv),sd*1.5));
+    for(const d in tr.drums)if(tr.drums[d][k]==='x')DR[d](t);
+    if(tr.mel){const per=total/tr.mel.tok.length;if(s%per===0){const tok=tr.mel.tok[s/per];if(tok!=='.')INST[tr.mel.i](t,mtof(+tok),sd*per)}}
+    if(tr.pad&&k===0)[0,th,7].forEach(iv=>INST.pad(t,mtof(ch[0]+tr.pad.oct+iv),sd*tr.spb));
+    if(tr.arp&&tr.arp.p[k]==='x'){const tones=[0,th,7,12];INST[tr.arp.i](t,mtof(ch[0]+tr.arp.oct+tones[M.arp++%4]))}
+    M.next+=sd;M.step++;
+  }
+}
+function mPlay(name){
+  if(!musicOn)return;
+  try{getAC();mInit()}catch(e){return}
+  if(M.track===name&&M.want===name)return;
+  M.want=name;const n=ac.currentTime;
+  M.gain.gain.cancelScheduledValues(n);M.gain.gain.setValueAtTime(M.gain.gain.value,n);M.gain.gain.linearRampToValueAtTime(0,n+.35);
+  clearTimeout(M.sw);
+  M.sw=setTimeout(()=>{if(M.want!==name)return;M.track=name;M.step=0;M.arp=0;M.next=ac.currentTime+.06;const n2=ac.currentTime;M.gain.gain.cancelScheduledValues(n2);M.gain.gain.setValueAtTime(0,n2);M.gain.gain.linearRampToValueAtTime(.5,n2+.6)},380);
+  if(!M.timer)M.timer=setInterval(mTick,30);
+}
+function mStop(){
+  M.want=null;if(!M.gain)return;const n=ac.currentTime;
+  M.gain.gain.cancelScheduledValues(n);M.gain.gain.setValueAtTime(M.gain.gain.value,n);M.gain.gain.linearRampToValueAtTime(0,n+.3);
+  clearTimeout(M.sw);M.sw=setTimeout(()=>{if(!M.want)M.track=null},330);
+}
+
+/* ---------- 3D SETUP ---------- */
+const stage=document.getElementById('stage');
+let renderer;
+try{renderer=new THREE.WebGLRenderer({antialias:true})}catch(e){document.getElementById('nogl').hidden=false;throw e}
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.xr.enabled=true;renderer.xr.setReferenceSpaceType('local-floor');
+stage.appendChild(renderer.domElement);
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(60,1.6,.05,100);
+const DESK={pos:new THREE.Vector3(0,1.5,1.1),look:new THREE.Vector3(0,1.5,PZ)};
+function deskCam(){camera.position.copy(DESK.pos);camera.lookAt(DESK.look)}
+function resize(){
+  if(renderer.xr.isPresenting)return;
+  const w=stage.clientWidth||800,h=stage.clientHeight||500;
+  renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
+  DESK.pos.z=w/h<1?2.6:1.1;deskCam();
+}
+new ResizeObserver(resize).observe(stage);resize();
+
+scene.add(new THREE.HemisphereLight(0xffffff,0x8a7a6a,1.7));
+const sun=new THREE.DirectionalLight(0xffffff,1.6);sun.position.set(1.5,4,3);scene.add(sun);
+
+// sky dome with a vertical gradient
+const skyGeo=new THREE.SphereGeometry(40,32,16),skyCols=new Float32Array(skyGeo.attributes.position.count*3);
+skyGeo.setAttribute('color',new THREE.BufferAttribute(skyCols,3));
+scene.add(new THREE.Mesh(skyGeo,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.BackSide,depthWrite:false})));
+let skyKey='';
+function paintSky(top,bot){
+  const key=top.getHexString()+bot.getHexString();if(key===skyKey)return;skyKey=key;
+  const pos=skyGeo.attributes.position,c=new THREE.Color();
+  for(let i=0;i<pos.count;i++){const t=THREE.MathUtils.clamp((pos.getY(i)/40+.15)/.85,0,1);c.copy(bot).lerp(top,t);skyCols[i*3]=c.r;skyCols[i*3+1]=c.g;skyCols[i*3+2]=c.b}
+  skyGeo.attributes.color.needsUpdate=true;
+}
+// stars for outer space
+const starPos=new Float32Array(600*3);
+for(let i=0;i<600;i++){const th=Math.random()*Math.PI*2,ph=Math.acos(rnd(-.3,1)),r=35;starPos[i*3]=r*Math.sin(ph)*Math.cos(th);starPos[i*3+1]=r*Math.cos(ph);starPos[i*3+2]=r*Math.sin(ph)*Math.sin(th)}
+const starGeo=new THREE.BufferGeometry();starGeo.setAttribute('position',new THREE.BufferAttribute(starPos,3));
+const starMat=new THREE.PointsMaterial({color:0xffffff,size:.14,transparent:true,opacity:0,depthWrite:false});
+scene.add(new THREE.Points(starGeo,starMat));
+// the floor you stand on stays put (a steady reference helps comfort)
+const floorMat=new THREE.MeshLambertMaterial({color:LEVELS[0].floor});
+const floor=new THREE.Mesh(new THREE.CircleGeometry(4,48),floorMat);floor.rotation.x=-Math.PI/2;scene.add(floor);
+// side rails mark the walls you bounce off
+const railMat=new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.45});
+for(const s of[-1,1]){const r=new THREE.Mesh(new THREE.BoxGeometry(.025,6,.025),railMat);r.position.set(s*(W/2*S+.03),1.6,PZ);scene.add(r)}
+// everything that scrolls lives in "world"
+const world=new THREE.Group();world.position.z=PZ;scene.add(world);
+const wx=x=>(x-W/2)*S, gy=y=>-(y-startY)*S;
+
+const BOX=new THREE.BoxGeometry(1,1,1),COIN=new THREE.CylinderGeometry(1,1,.18,22);COIN.rotateX(Math.PI/2);
+const mats={};const mat=c=>mats[c]||(mats[c]=new THREE.MeshLambertMaterial({color:c}));
+const ground=new THREE.Mesh(BOX,mat('#d9a066'));ground.scale.set(2.2,.8,1.2);world.add(ground);
+
+function platMesh(p){
+  const g=new THREE.Group(),w=p.w*S,h=p.h*S,d=.3;
+  const slab=(c,y,hh,sc=1)=>{const m=new THREE.Mesh(BOX,mat(c));m.scale.set(w*sc,hh,d*sc);m.position.y=y;g.add(m);return m};
+  if(p.type==='normal'){const c=LEVELS[p.lv].plat;slab(c[1],-h*.62,h*.76);slab(c[0],-h*.2,h*.42,1.02)}
+  else if(p.type==='move')slab(p.lv===6?'#b48cff':'#7fc4ff',-h/2,h);
+  else{slab('#b57a45',-h*.45,h*.85);const cr=new THREE.Mesh(BOX,mat('#5a3519'));cr.scale.set(.008,h*.86,d*1.01);cr.position.y=-h*.45;cr.rotation.z=.25;g.add(cr)}
+  if(p.spring){
+    const sp=new THREE.Group();sp.position.x=(p.spring.o+10-p.w/2)*S;
+    const coil=new THREE.Mesh(BOX,mat('#9aa3b5'));coil.scale.set(.03,.04,.03);coil.position.y=.02;sp.add(coil);
+    const pad=new THREE.Mesh(BOX,mat('#e8483f'));pad.scale.set(.09,.018,.09);pad.position.y=.045;sp.add(pad);
+    g.add(sp);p.spring.g=sp;
+  }
+  g.position.set(wx(p.x+p.w/2),gy(p.y),0);world.add(g);return g;
+}
+
+/* ---------- THE SKELETON ---------- */
+const BONE=new THREE.MeshLambertMaterial({color:'#f4efe1'}),DARK=new THREE.MeshBasicMaterial({color:'#241f38'}),GLOW=new THREE.MeshBasicMaterial({color:'#7ff3ff'});
+function buildSkeleton(){
+  const u=S*1.6,outer=new THREE.Group(),body=new THREE.Group(),sk={g:outer};
+  body.position.y=18.3*u;outer.add(body);
+  const add=(geo,m,x,y,z,parent=body)=>{const o=new THREE.Mesh(geo,m);o.position.set(x*u,y*u,z*u);parent.add(o);return o};
+  const sph=r=>new THREE.SphereGeometry(r*u,18,12);
+  const cyl=(r,l)=>{const geo=new THREE.CylinderGeometry(r*u,r*u,l*u,10);geo.translate(0,-l*u/2,0);return geo};
+  add(sph(10.5),BONE,0,8,0);
+  add(new THREE.BoxGeometry(11*u,5*u,9*u),BONE,0,-1.5,3);
+  for(const x of[-2.7,0,2.7])add(new THREE.BoxGeometry(.6*u,2.6*u,.5*u),DARK,x,-.6,7.6);
+  for(const ex of[-4,4]){const s=add(sph(3.4),DARK,ex,8.5,9.4);s.scale.z=.45;const p=add(sph(1.4),GLOW,ex,8.5,10.9);p.scale.z=.5}
+  add(new THREE.BoxGeometry(2*u,2*u,1*u),DARK,0,3.6,9.4);
+  add(cyl(1.3,9),BONE,0,-1,0);
+  for(let i=0;i<3;i++){const t=add(new THREE.TorusGeometry((7-i*1.4)*u,.9*u,6,20),BONE,0,-2.5-i*2.4,0);t.rotation.x=Math.PI/2}
+  add(new THREE.BoxGeometry(12*u,4*u,6*u),BONE,0,-10,0);
+  for(const s of[-1,1]){
+    const arm=new THREE.Group();arm.position.set(s*5*u,-2*u,0);body.add(arm);add(cyl(1.3,13),BONE,0,0,0,arm);add(sph(2.4),BONE,0,-13,0,arm);
+    const leg=new THREE.Group();leg.position.set(s*3*u,-11*u,0);body.add(leg);add(cyl(1.5,6),BONE,0,0,0,leg);add(new THREE.BoxGeometry(5*u,2.5*u,7*u),BONE,s*1.2,-6.6,2,leg);
+    if(s<0){sk.armL=arm;sk.legL=leg}else{sk.armR=arm;sk.legR=leg}
+  }
+  world.add(outer);return sk;
+}
+const SK=buildSkeleton();
+
+/* ---------- FLOATING PANELS (score, banners, menus) ---------- */
+function panel(cw,ch,w,h){
+  const c=document.createElement('canvas');c.width=cw;c.height=ch;
+  const tex=new THREE.CanvasTexture(c);tex.colorSpace=THREE.SRGBColorSpace;
+  const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false}));
+  m.renderOrder=10;scene.add(m);return{c,x:c.getContext('2d'),tex,m,key:''};
+}
+const FONT='Fredoka,system-ui,sans-serif';
+const hud=panel(512,300,.85,.5);hud.m.position.set(-1.45,1.9,-1.35);hud.m.rotation.y=.55;
+const ban=panel(1024,300,1.4,.41);ban.m.position.set(0,2.3,-1.35);
+const menu=panel(1024,640,1.2,.75);menu.m.position.set(0,1.45,-1.15);
+function bg(p,a=.62){const x=p.x;x.clearRect(0,0,p.c.width,p.c.height);x.fillStyle=`rgba(15,22,55,${a})`;x.beginPath();x.roundRect(6,6,p.c.width-12,p.c.height-12,40);x.fill()}
+function drawHud(){
+  const key=[score+bonus,combo,lvl,best,msg&&msg.t].join('|');if(key===hud.key)return;hud.key=key;
+  const x=hud.x,L=LEVELS[lvl];bg(hud);x.textBaseline='top';x.textAlign='left';
+  x.fillStyle='#fff';x.font=`700 88px ${FONT}`;x.fillText(score+bonus,36,24);
+  x.font=`600 30px ${FONT}`;x.fillStyle='rgba(255,255,255,.85)';x.fillText('Momentum',36,130);
+  for(let i=0;i<COMBO_MAX;i++){x.fillStyle=i<combo?'#ffc83a':'rgba(255,255,255,.28)';x.beginPath();x.roundRect(200+i*42,132,32,32,8);x.fill()}
+  x.fillStyle=L.dot;x.beginPath();x.arc(50,206,12,0,7);x.fill();
+  x.fillStyle='#fff';x.font=`600 34px ${FONT}`;x.fillText(L.name,74,188);
+  x.fillStyle='rgba(255,255,255,.75)';x.font=`600 26px ${FONT}`;x.textAlign='right';x.fillText('Best '+best,476,192);
+  if(msg){x.textAlign='center';x.fillStyle='#ffe36a';x.font=`700 34px ${FONT}`;x.fillText(msg.t,256,238)}
+  hud.tex.needsUpdate=true;
+}
+function drawBanner(lv){
+  const x=ban.x,L=LEVELS[lv];bg(ban,.86);x.textAlign='center';x.textBaseline='middle';
+  x.fillStyle='rgba(255,255,255,.85)';x.font=`600 40px ${FONT}`;x.fillText(`Level ${lv+1} of ${LEVELS.length}`,512,62);
+  x.fillStyle='#fff';x.font=`700 96px ${FONT}`;x.fillText(L.name,512,150);
+  const tot=L.flag.reduce((s,f)=>s+f[1],0);let a=0;for(const[c,wt]of L.flag){x.fillStyle=c;x.fillRect(212,220+a/tot*40,600,wt/tot*40+1);a+=wt}
+  ban.tex.needsUpdate=true;
+}
+function drawMenu(title,text,big){
+  const x=menu.x;bg(menu,.72);x.textAlign='center';x.textBaseline='middle';
+  x.fillStyle='#fff';x.font=`700 100px ${FONT}`;x.fillText(title,512,110);
+  let y=205;if(big!=null){x.fillStyle='#ffc83a';x.font=`700 110px ${FONT}`;x.fillText(big,512,240);y=330}
+  x.fillStyle='rgba(255,255,255,.9)';x.font=`500 40px ${FONT}`;
+  for(const line of text){x.fillText(line,512,y);y+=56}
+  x.fillStyle='#ffc83a';x.beginPath();x.roundRect(212,520,600,84,42);x.fill();
+  x.fillStyle='#3a2600';x.font=`700 42px ${FONT}`;x.fillText(inVR?'Pull the trigger to play':'Press Play or Space',512,563);
+  menu.tex.needsUpdate=true;menu.m.visible=true;
+}
+const showMenu=()=>{
+  if(state==='menu')drawMenu('Sky Hopper',['Bounce from Texas to outer space.','Thumbstick to steer. Land in the middle','of platforms to build momentum.'],null);
+  else if(state==='pause')drawMenu('Paused',[`Taking a breather in ${LEVELS[lvl].name}.`],null);
+  else if(state==='over')drawMenu(lastNew?'New best!':'You fell!',[`You made it to ${LEVELS[lvl].name}, level ${lvl+1} of 7.`],score+bonus);
+};
+let lastNew=false;
+
+/* ---------- GAME LOGIC ---------- */
+function addPlat(y,type,x){
+  const d=Math.min(score/3200,1),w=type==='break'?60:Math.max(52,72-d*20);
+  const p={x:x??rnd(4,W-w-4),y,w,h:14,type,vx:0,dead:false,vy:0,spring:null,lv:levelAt(Math.max(0,(startY-y)/6))};
+  if(type==='move')p.vx=rnd(1,1.6+d*1.6)*(Math.random()<.5?-1:1);
+  if(type==='normal'&&Math.random()<.09)p.spring={o:rnd(8,w-26),hit:0};
+  plats.push(p);p.mesh=platMesh(p);return p;
+}
+function generate(){
+  // in VR you can look up, so build further ahead than the 2D game
+  while(topY>camY-420){
+    const d=Math.min(score/3200,1),gap=rnd(52,72)+d*58;topY-=gap;
+    const p=addPlat(topY,Math.random()<.08+d*.32?'move':'normal');
+    if(!p.spring&&Math.random()<.16){const c={x:p.x+p.w/2,y:p.y-34,t:rnd(0,6)};c.mesh=new THREE.Mesh(COIN,mat('#ffc83a'));c.mesh.scale.setScalar(11*S*1.2);c.mesh.position.set(wx(c.x),gy(c.y),0);world.add(c.mesh);coins.push(c)}
+    if(gap>70&&Math.random()<.18+d*.3)addPlat(topY+gap/2,'break');
+  }
+}
+function reset(){
+  for(const p of plats)world.remove(p.mesh);for(const c of coins)world.remove(c.mesh);
+  plats=[];coins=[];camY=0;score=0;bonus=0;combo=0;lvl=0;banner=null;msg=null;topY=startY;
+  P={x:W/2,y:startY-40,vx:0,vy:-JUMP,w:34,h:32,face:1,sq:0,wall:0};
+  addPlat(startY,'normal',W/2-40).w=80;plats[0].mesh.scale.x=80/72;
+  generate();
+}
+const pulse=(v,ms)=>{if(!inVR)return;try{for(const s of renderer.xr.getSession().inputSources){const h=s.gamepad&&s.gamepad.hapticActuators&&s.gamepad.hapticActuators[0];if(h)h.pulse(v,ms)}}catch(e){}};
+const keys={l:false,r:false};
+function step(){
+  if(state!=='play')return;
+  let ax=(keys.r?1:0)-(keys.l?1:0);if(!ax&&xrAx)ax=Math.max(-1,Math.min(1,xrAx*1.25));
+  if(ax){if(P.vx*ax<0)P.vx*=SKID;P.vx+=ax*ACC;P.face=Math.sign(ax)}else P.vx*=DRAG;
+  P.vx=Math.max(-MAXVX,Math.min(MAXVX,P.vx));P.x+=P.vx;
+  const half=P.w/2-4;
+  if(P.x<half){P.x=half;if(P.vx<-1.2)wallHit();else P.vx=0}
+  if(P.x>W-half){P.x=W-half;if(P.vx>1.2)wallHit();else P.vx=0}
+  const prevB=P.y+P.h/2;P.vy+=G;P.y+=P.vy;const bot=P.y+P.h/2;
+  P.sq*=.85;P.wall*=.8;
+  for(const p of plats){
+    if(p.type==='move'){p.x+=p.vx;if(p.x<0||p.x+p.w>W)p.vx*=-1}
+    if(p.dead){p.vy+=.4;p.y+=p.vy;continue}
+    if(P.vy>0&&prevB<=p.y+2&&bot>=p.y&&P.x+P.w*.38>p.x&&P.x-P.w*.38<p.x+p.w){
+      if(p.type==='break'){p.dead=true;p.vy=1;combo=0;beep(220,90,.18,'sawtooth',.05);continue}
+      const impact=P.vy;P.y=p.y-P.h/2;
+      const off=Math.min(1,Math.abs(P.x-(p.x+p.w/2))/(p.w/2));
+      if(off<.3){combo=Math.min(combo+1,COMBO_MAX);msg={t:combo>1?'Perfect x'+combo:'Perfect!',life:50}}
+      else if(off>.65){if(combo>1)msg={t:'Combo lost',life:50};combo=0}
+      const boost=Math.min(Math.min(Math.abs(P.vx)/MAXVX,1)*1.8+combo*.6,MAXBOOST);
+      if(p.type==='move')P.vx+=p.vx*.6;
+      const onSpring=p.spring&&P.x>p.x+p.spring.o-6&&P.x<p.x+p.spring.o+24;
+      if(onSpring){P.vy=-(SPRING+boost*.5);p.spring.hit=8;beep(300,1200,.3,'triangle',.08);pulse(.8,80)}
+      else{P.vy=-(JUMP+boost);beep(380+boost*60,760+boost*120,.12);pulse(.25+boost*.06,30)}
+      P.sq=Math.min(1.4,.6+impact/14);
+    }
+  }
+  for(const c of coins)if(!c.got&&Math.hypot(c.x-P.x,c.y-P.y)<26){c.got=true;bonus+=25;beep(880,1760,.15,'sine',.07);world.remove(c.mesh)}
+  if(P.y<camY+H*.42)camY=P.y-H*.42;
+  score=Math.max(score,Math.floor((startY-P.y)/6));
+  const nl=levelAt(score);
+  if(nl>lvl){lvl=nl;banner={life:170};drawBanner(nl);mPlay(LEVELS[nl].music);jingle();pulse(.6,120)}
+  if(banner&&--banner.life<=0)banner=null;
+  if(msg&&--msg.life<=0)msg=null;
+  generate();
+  plats=plats.filter(p=>{const k=p.y<camY+H+60&&!(p.dead&&p.vy>14);if(!k)world.remove(p.mesh);return k});
+  coins=coins.filter(c=>{const k=!c.got&&c.y<camY+H+40;if(!k)world.remove(c.mesh);return k});
+  if(P.y-P.h>camY+H)gameOver();
+}
+function wallHit(){P.vx=-P.vx*WALL;P.face=P.vx>0?1:-1;P.wall=1;beep(160+Math.abs(P.vx)*30,90,.09,'square',.05);pulse(.4,40)}
+function idle(){if(state==='menu'){P.vy+=G;P.y+=P.vy;if(P.y+P.h/2>=startY){P.y=startY-P.h/2;P.vy=-JUMP*.75;P.sq=1}P.sq*=.85}}
+
+/* ---------- SYNC 3D WITH THE GAME ---------- */
+const cA=new THREE.Color(),cB=new THREE.Color(),cTop=new THREE.Color(),cBot=new THREE.Color();
+function sync(t){
+  world.position.y=MIDY+(camY+H/2-startY)*S;
+  ground.position.set(0,gy(startY+30)-.4,0);
+  for(const p of plats){
+    p.mesh.position.x=wx(p.x+p.w/2);
+    if(p.dead){p.mesh.position.y=gy(p.y);p.mesh.rotation.z+=.04}
+    if(p.spring&&p.spring.g){const hit=p.spring.hit>0?p.spring.hit--:0;p.spring.g.scale.y=hit?1.8:1}
+  }
+  for(const c of coins){c.mesh.rotation.y=t/400+c.t;c.mesh.position.y=gy(c.y)+Math.sin(t/300+c.t)*.012}
+  // skeleton pose
+  const up=P.vy<0,wave=Math.sin(t/90)*.15,stretch=P.vy<-4?.1:0;
+  SK.g.position.set(wx(P.x),gy(P.y+P.h/2),.02);
+  SK.g.scale.set(1+P.sq*.25-stretch-P.wall*.25,1-P.sq*.25+stretch+P.wall*.15,1);
+  SK.g.rotation.y=P.face*.55;
+  SK.armL.rotation.z=(up?-2.4:-1.2)+wave;SK.armR.rotation.z=(up?2.4:1.2)-wave;
+  SK.legL.rotation.z=up?-.25:.12;SK.legR.rotation.z=up?.25:-.12;
+  GLOW.color.set(combo>2?'#ffb347':'#7ff3ff');
+  // sky, floor and stars blend between countries
+  const hv=Math.max(0,(startY-camY-H*.58)/6),i=levelAt(hv);
+  let tb=0;if(i<LEVELS.length-1){const nx=LEVELS[i+1].at;tb=THREE.MathUtils.clamp((hv-(nx-140))/140,0,1)}
+  const A=LEVELS[i],B=LEVELS[Math.min(i+1,LEVELS.length-1)];
+  cTop.set(A.sky[0]).lerp(cB.set(B.sky[0]),tb);cBot.set(A.sky[1]).lerp(cB.set(B.sky[1]),tb);paintSky(cTop,cBot);
+  floorMat.color.copy(cA.set(A.floor).lerp(cB.set(B.floor),tb));
+  starMat.opacity=(i===6?1:0)+(i===5?tb+.2:0);
+  // panels
+  hud.m.visible=state!=='menu';if(hud.m.visible)drawHud();
+  ban.m.visible=!!banner&&state==='play';if(banner)ban.m.material.opacity=Math.max(0,Math.min(1,banner.life/25,(170-banner.life)/15));
+  menu.m.visible=state!=='play';
+}
+
+/* ---------- FLOW ---------- */
+function start(){getAC();reset();state='play';keys.l=keys.r=false;banner={life:170};drawBanner(0);beep(500,900,.12);mPlay(LEVELS[0].music)}
+function gameOver(){
+  state='over';mStop();const total=score+bonus;lastNew=total>best;
+  if(lastNew){best=total;try{localStorage.setItem('skyhopper-vr-best',best)}catch(e){}}
+  hud.key='';beep(600,80,.6,'triangle',.08);pulse(1,200);showMenu();
+}
+function pause(){
+  if(state==='play'){state='pause';mStop();showMenu()}
+  else if(state==='pause'){state='play';mPlay(LEVELS[lvl].music)}
+}
+function primary(){getAC();if(state==='pause')pause();else if(state!=='play')start()}
+
+/* ---------- INPUT ---------- */
+const setKey=(k,v)=>{keys[k]=v};
+addEventListener('keydown',e=>{
+  const k=e.key.toLowerCase();
+  if(k==='arrowleft'||k==='a'){setKey('l',true);e.preventDefault()}
+  else if(k==='arrowright'||k==='d'){setKey('r',true);e.preventDefault()}
+  else if(k==='p'||k==='escape'){if(state==='play'||state==='pause')pause()}
+  else if(k===' '&&e.target.tagName!=='BUTTON'){e.preventDefault();primary()}
+});
+addEventListener('keyup',e=>{const k=e.key.toLowerCase();if(k==='arrowleft'||k==='a')setKey('l',false);if(k==='arrowright'||k==='d')setKey('r',false)});
+addEventListener('blur',()=>{keys.l=keys.r=false;if(state==='play'&&!inVR)pause()});
+// tap left/right half of the stage on touch screens
+const ptr=new Map();
+const syncPtr=()=>{let l=false,r=false;for(const s of ptr.values()){if(s==='l')l=true;else r=true}keys.l=l;keys.r=r};
+stage.addEventListener('pointerdown',e=>{if(state!=='play'){primary();return}const b=stage.getBoundingClientRect();ptr.set(e.pointerId,e.clientX-b.left<b.width/2?'l':'r');syncPtr()});
+addEventListener('pointerup',e=>{if(ptr.delete(e.pointerId))syncPtr()});addEventListener('pointercancel',e=>{if(ptr.delete(e.pointerId))syncPtr()});
+document.getElementById('play').addEventListener('click',primary);
+
+// VR controllers: trigger = start, grip = pause, thumbstick = steer
+for(let i=0;i<2;i++){
+  const c=renderer.xr.getController(i);
+  c.addEventListener('select',primary);
+  c.addEventListener('squeeze',()=>{if(state==='play'||state==='pause')pause()});
+  c.add(new THREE.Mesh(new THREE.SphereGeometry(.018,12,8),new THREE.MeshBasicMaterial({color:0xffffff})));
+  scene.add(c);
+}
+function readSticks(){
+  xrAx=0;if(!renderer.xr.isPresenting)return;
+  const s=renderer.xr.getSession();if(!s)return;
+  for(const src of s.inputSources){const gp=src.gamepad;if(!gp||!gp.axes.length)continue;const v=gp.axes.length>=4?gp.axes[2]:gp.axes[0];if(Math.abs(v)>Math.abs(xrAx))xrAx=v}
+  if(Math.abs(xrAx)<.2)xrAx=0;
+}
+
+/* ---------- ENTER VR ---------- */
+const vrBtn=document.getElementById('enterVR'),vrNote=document.getElementById('vrNote');
+function setNote(html){vrNote.innerHTML=html}
+if(!navigator.xr){setNote('<b>VR isn\'t available in this window.</b> You can still play on screen. To play in your Quest, open this game from its own web address in the Meta Quest Browser.')}
+else navigator.xr.isSessionSupported('immersive-vr').then(ok=>{
+  vrBtn.disabled=!ok;
+  setNote(ok?'<b>Headset ready.</b> Press Enter VR, then pull the trigger to play.':'<b>No VR headset found here.</b> You can play on screen now. To play in your Quest, open this page in the Meta Quest Browser.');
+}).catch(()=>setNote('<b>VR is blocked in this window.</b> You can still play on screen. To play in your Quest, open this game from its own web address in the Meta Quest Browser.'));
+vrBtn.addEventListener('click',async()=>{
+  getAC();
+  try{
+    const session=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor']});
+    session.addEventListener('end',()=>{inVR=false;deskCam();resize();if(state==='play')pause();else showMenu()});
+    session.addEventListener('visibilitychange',()=>{if(session.visibilityState!=='visible'&&state==='play')pause()});
+    await renderer.xr.setSession(session);inVR=true;showMenu();
+  }catch(e){setNote('<b>Couldn\'t start VR:</b> '+String(e.message||e).replace(/[<>&]/g,''))}
+});
+
+const mu=document.getElementById('music'),sd=document.getElementById('sound');
+mu.addEventListener('click',()=>{musicOn=!musicOn;mu.setAttribute('aria-pressed',musicOn);if(musicOn){if(state==='play')mPlay(LEVELS[lvl].music)}else mStop()});
+sd.addEventListener('click',()=>{muted=!muted;sd.setAttribute('aria-pressed',!muted)});
+
+/* ---------- LOOP ---------- */
+reset();showMenu();
+let accT=0,last=performance.now();
+renderer.setAnimationLoop(()=>{
+  const now=performance.now();accT+=Math.min(now-last,100);last=now;
+  readSticks();
+  while(accT>=1000/60){step();idle();accT-=1000/60}
+  sync(now);renderer.render(scene,camera);
+});
+</script>
+</body>
+</html>
